@@ -81,7 +81,7 @@ enum ExactAXWindowBinding {
     }
 
     static func resolve(app: RunningAppDescriptor, appElement: AXUIElement, windowID: CGWindowID) throws -> AXUIElement {
-        guard let launch = app.runningApplication.launchDate else {
+        guard let processStart = ProcessStartIdentity.capture(pid: app.pid) else {
             throw ComputerUseError.stateUnavailable("Exact window_id \(windowID) process identity is unavailable")
         }
         func read<T>(_ element: AXUIElement, attribute: String, timeout: Float, cast: (CFTypeRef) -> T?) -> ExactAXRead<T> {
@@ -92,7 +92,10 @@ enum ExactAXWindowBinding {
             return ExactAXRead(value: status == .success ? value.flatMap(cast) : nil, status: status.rawValue)
         }
         return try resolve(windowID: windowID, sameProcess: {
-            NSRunningApplication(processIdentifier: app.pid)?.launchDate == launch
+            // LaunchServices launchDate is nil for self-hosted XCTest and other
+            // non-LaunchServices processes. The kernel process start identity
+            // still rejects PID reuse before every observation and AX write.
+            ProcessStartIdentity.capture(pid: app.pid) == processStart
         }, owner: {
             guard let rows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return .unavailable }
             guard let row = rows.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID }) else { return .absent }

@@ -148,7 +148,25 @@ enum AppDiscovery {
         }
         let descriptors = applications ?? runningApps()
         if let pid = Int32(query) {
-            guard pid > 0, let app = descriptors.first(where: { $0.pid == pid }) else {
+            guard pid > 0 else {
+                throw ComputerUseError.appNotFound(query)
+            }
+            let app: RunningAppDescriptor
+            if let listed = descriptors.first(where: { $0.pid == pid }) {
+                app = listed
+            } else if applications == nil,
+                      let running = NSRunningApplication(processIdentifier: pid),
+                      !running.isTerminated {
+                // NSWorkspace's running-app list can lag a recent LaunchServices
+                // start. The caller already supplied the exact PID, so resolve
+                // that process directly without title, focus or bundle fallback.
+                app = RunningAppDescriptor(
+                    name: appName(running),
+                    bundleIdentifier: running.bundleIdentifier,
+                    pid: pid,
+                    runningApplication: running
+                )
+            } else {
                 throw ComputerUseError.appNotFound(query)
             }
             if let bundle = app.bundleIdentifier, AppSafetyPolicy.isBlocked(bundleIdentifier: bundle) {

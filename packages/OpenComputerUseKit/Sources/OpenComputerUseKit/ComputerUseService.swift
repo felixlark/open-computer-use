@@ -648,6 +648,7 @@ func shouldPreferContainingWebRowAXClickCandidate(
 public final class ComputerUseService {
     private var snapshotsByApp: [String: AppSnapshot] = [:]
     private var invalidatedSnapshotAliases: Set<String> = []
+    private let placementConnectionOwner: String
     // Read per call: the app agent applies the caller's OPEN_COMPUTER_USE_* variables
     // for the duration of each request.
     private var actionReadBack: Bool { actionReadBackEnabled(environment: ProcessInfo.processInfo.environment) }
@@ -666,7 +667,11 @@ public final class ComputerUseService {
 
     public func clearQueryIndexes() { targetedElements.clear() }
 
-    public init() {}
+    public init(placementConnectionOwner: String = "") {
+        self.placementConnectionOwner = placementConnectionOwner.isEmpty
+            ? BuiltinDisplayPlacementConnection.process
+            : placementConnectionOwner
+    }
 
     /// An action's result reads the window back, so the app gets a beat to redraw
     /// first. Without read-back nothing is read, so there is no wait.
@@ -705,9 +710,26 @@ public final class ComputerUseService {
         observation: SnapshotObservationOptions = .defaults
     ) throws -> ToolCallResult {
         try validateExactWindowPlacement(windowPlacement, windowID: windowID)
+        let placementOwner = BuiltinDisplayOwner.current(connectionOwner: placementConnectionOwner)
+        let builtinPlacementPID = windowPlacement == .builtinDisplay
+            ? try exactBuiltinPlacementPID(query)
+            : nil
         if windowPlacement == .agentDisplay { try VirtualDisplayConfig.current.requireEnabled() }
         try observation.validate()
         if windowPlacement == .release, let windowID {
+            if let record = try BuiltinDisplayPlacementRegistry.shared.findRecord(
+                windowID: windowID,
+                owner: placementOwner
+            ) {
+                let window = try? builtinDisplayWindowHandle(for: record)
+                let receipt = try BuiltinDisplayPlacementRegistry.shared.release(
+                    windowID: windowID,
+                    window: window,
+                    owner: placementOwner,
+                    expectedRecord: record
+                )
+                return .text(try receipt.jsonText())
+            }
             let app = try AppDiscovery.resolveRunning(query)
             _ = try SnapshotBuilder.resolveTargetWindow(for: app, windowID: windowID)
             let released = try AgentDisplay.shared.release(windowID: windowID, pid: app.pid)
@@ -715,6 +737,41 @@ public final class ComputerUseService {
                 "was_registered": released.registered, "occlusion_restored": released.occlusionRestored]
             let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
             return .text(String(decoding: data, as: UTF8.self))
+        }
+        if windowPlacement == .restore, let windowID {
+            if let record = try BuiltinDisplayPlacementRegistry.shared.findRecord(
+                windowID: windowID,
+                owner: placementOwner
+            ) {
+                let window = try? builtinDisplayWindowHandle(for: record)
+                let receipt = try BuiltinDisplayPlacementRegistry.shared.restore(
+                    windowID: windowID,
+                    window: window,
+                    owner: placementOwner,
+                    expectedRecord: record
+                )
+                do {
+                    let snapshot = try refreshSnapshot(
+                        for: String(record.pid),
+                        textLimit: textLimit,
+                        treeLimits: treeLimits,
+                        recoveryPolicy: .readOnly,
+                        windowID: record.windowID,
+                        observation: observation
+                    )
+                    return snapshotResult(for: snapshot, style: .fullState, builtinReceipt: receipt)
+                } catch {
+                    let note = "builtin_display restored the exact window, but the follow-up snapshot failed: \(error.localizedDescription)"
+                    return .text(try receipt.jsonText() + "\n" + note)
+                }
+            }
+        }
+        if windowPlacement == .restore, windowID == nil,
+           let app = try? AppDiscovery.resolveRunning(query),
+           try BuiltinDisplayPlacementRegistry.shared.hasRecords(pid: app.pid) {
+            throw ComputerUseError.invalidArguments(
+                "builtin_display restore requires an explicit window_id; app-level batch restore is not available"
+            )
         }
         guard windowPlacement != .keep else {
             return snapshotResult(for: try refreshSnapshot(for: query, textLimit: textLimit,
@@ -732,9 +789,47 @@ public final class ComputerUseService {
             guard let windowID, let element = snapshot.windowElement else {
                 throw ComputerUseError.invalidArguments("right_display requires an exact window_id")
             }
+            if try BuiltinDisplayPlacementRegistry.shared.findRecord(
+                windowID: windowID,
+                owner: placementOwner
+            ) != nil {
+                throw ComputerUseError.stateUnavailable(
+                    "restore or release this window's builtin_display record before changing placement mode"
+                )
+            }
             try RightDisplayPlacement.move(windowID: windowID, pid: snapshot.app.pid, window: element)
             // A prior parked record must not undo this placement on owner exit.
             _ = try AgentDisplay.shared.release(windowID: windowID, pid: snapshot.app.pid)
+        case .builtinDisplay:
+            guard let windowID, let element = snapshot.windowElement,
+                  snapshot.app.pid == builtinPlacementPID else {
+                throw ComputerUseError.invalidArguments(
+                    "builtin_display requires the exact running PID and an explicit window_id"
+                )
+            }
+            let window = try BuiltinDisplayWindowHandle.make(
+                app: snapshot.app,
+                requestedWindowID: windowID,
+                requestedWindow: element
+            )
+            if AgentDisplay.shared.isParked(windowID: window.windowID) {
+                throw ComputerUseError.stateUnavailable(
+                    "drain the legacy agent_display record for this exact window before builtin_display placement"
+                )
+            }
+            let receipt = try BuiltinDisplayPlacementRegistry.shared.place(
+                window: window,
+                owner: placementOwner
+            )
+            let observed = try refreshSnapshot(
+                for: String(snapshot.app.pid),
+                textLimit: textLimit,
+                treeLimits: treeLimits,
+                recoveryPolicy: .readOnly,
+                windowID: receipt.windowID,
+                observation: observation
+            )
+            return snapshotResult(for: observed, style: .fullState, builtinReceipt: receipt)
         case .agentDisplay:
             guard var selectedID = snapshot.targetWindowID, var element = snapshot.windowElement else {
                 throw ComputerUseError.stateUnavailable("window_placement agent_display requires a target window")
@@ -759,6 +854,39 @@ public final class ComputerUseService {
         }
         return snapshotResult(for: try refreshSnapshot(for: query, textLimit: textLimit, treeLimits: treeLimits,
             recoveryPolicy: .readOnly, windowID: windowID, observation: observation), style: .fullState)
+    }
+
+    private func exactBuiltinPlacementPID(_ query: String) throws -> pid_t {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = Int32(value), pid > 0, String(pid) == value else {
+            throw ComputerUseError.invalidArguments(
+                "builtin_display requires app to be the exact positive running PID string"
+            )
+        }
+        return pid_t(pid)
+    }
+
+    private func builtinDisplayWindowHandle(
+        for record: BuiltinDisplayRecoveryRecord
+    ) throws -> BuiltinDisplayWindowHandle {
+        let app = try AppDiscovery.resolveRunning(String(record.pid))
+        guard ProcessStartIdentity.capture(pid: app.pid) == record.processStart else {
+            throw ComputerUseError.stateUnavailable(
+                "builtin_display process start identity no longer matches the recovery record"
+            )
+        }
+        let context = try SnapshotBuilder.resolveTargetWindow(for: app, windowID: record.windowID)
+        guard context.windowID == record.windowID else {
+            throw ComputerUseError.stateUnavailable(
+                "builtin_display could not bind the recorded parent window"
+            )
+        }
+        return try BuiltinDisplayWindowHandle.make(
+            app: app,
+            requestedWindowID: record.windowID,
+            requestedWindow: context.windowElement,
+            requireOnScreen: false
+        )
     }
 
     public func click(
@@ -2552,8 +2680,15 @@ public final class ComputerUseService {
         }
     }
 
-    private func snapshotResult(for snapshot: AppSnapshot, style: SnapshotTextStyle) -> ToolCallResult {
+    private func snapshotResult(
+        for snapshot: AppSnapshot,
+        style: SnapshotTextStyle,
+        builtinReceipt: BuiltinDisplayReceipt? = nil
+    ) -> ToolCallResult {
         var content = [ToolResultContentItem.text(snapshot.renderedText(style: style))]
+        if let builtinReceipt, let receipt = try? builtinReceipt.jsonText() {
+            content.append(.text(receipt))
+        }
         if let note = snapshot.screenshotNote { content.append(.text(note)) }
         if let screenshotData = snapshot.screenshotData {
             content.append(.screenshotImage(screenshotData))

@@ -1,4 +1,4 @@
-> Retired on 2026-11-15: virtual displays, persistent workspace and preview are no longer a supported runtime route. Use [physical right-screen placement](right-display.md). The content below is historical recovery evidence.
+> Retired on 2026-11-15: virtual displays, persistent workspace and preview are no longer a supported runtime route. Use [built-in physical-screen placement](builtin-display.md) for development-test windows and [right-screen placement](right-display.md) for other confirmed Agent windows. The content below is historical recovery evidence.
 
 # Exact window placement (macOS)
 

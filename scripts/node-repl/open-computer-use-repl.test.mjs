@@ -138,7 +138,7 @@ for (const Session of [PersistentJavaScriptSession, WorkerJavaScriptSession]) {
   });
 }
 
-test("app-bound API forwards physical right-screen options", async t => {
+test("app-bound API forwards exact physical-screen placement options", async t => {
   const previous = process.env.OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED;
   process.env.OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED = "true";
   t.after(() => {
@@ -151,6 +151,7 @@ test("app-bound API forwards physical right-screen options", async t => {
   const result = await session.run(`
     var backgroundApp = await cua.getApp("Text");
     await backgroundApp.getAXState({ emit: false, textLimit: "max", maxTreeNodes: 42, maxTreeDepth: 7, windowId: 123, windowPlacement: "right_display" });
+    await backgroundApp.getAXState({ emit: false, windowId: 124, windowPlacement: "builtin_display" });
     await backgroundApp.getScreenshot({ emit: false, windowPlacement: "keep" });
     await backgroundApp.getAXStateAndScreenshot({ emit: false, windowPlacement: "restore" });
     await backgroundApp.typeText("hello", { keyMethod: "sky_key" });
@@ -172,21 +173,25 @@ test("app-bound API forwards physical right-screen options", async t => {
   });
   assert.deepEqual(native.calls[2], {
     name: "get_app_state",
-    arguments: { app: "Text", window_placement: "keep", text_limit: 1 },
+    arguments: { app: "Text", window_id: 124, window_placement: "builtin_display" },
   });
   assert.deepEqual(native.calls[3], {
     name: "get_app_state",
-    arguments: { app: "Text", window_placement: "restore" },
+    arguments: { app: "Text", window_placement: "keep", text_limit: 1 },
   });
   assert.deepEqual(native.calls[4], {
+    name: "get_app_state",
+    arguments: { app: "Text", window_placement: "restore" },
+  });
+  assert.deepEqual(native.calls[5], {
     name: "type_text",
     arguments: { app: "Text", text: "hello", key_method: "sky_key" },
   });
-  assert.deepEqual(native.calls[5], {
+  assert.deepEqual(native.calls[6], {
     name: "press_key",
     arguments: { app: "Text", key: "cmd+a", key_method: "sky_key" },
   });
-  assert.deepEqual(native.calls[6], {
+  assert.deepEqual(native.calls[7], {
     name: "press_key",
     arguments: { app: "Text", key: "ctrl+a", key_method: "global" },
   });
@@ -449,6 +454,7 @@ test("virtual display guidance follows explicit host configuration", () => {
   assert.match(computerUseGuidance(env, "darwin"), /right_display/);
   const enabled = { ...env, OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED: "true" };
   assert.match(computerUseGuidance(enabled, "darwin"), /windowPlacement/);
+  assert.match(computerUseGuidance(enabled, "darwin"), /builtin_display/);
   assert.equal(virtualDisplayEnabled({ ...enabled, OPEN_COMPUTER_USE_CONFIG_FILE: "relative" }, "darwin"), false);
   assert.equal(virtualDisplayEnabled({ ...enabled, OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED: "1" }, "darwin"), false);
   assert.doesNotMatch(computerUseGuidance(enabled, "linux"), /windowPlacement/);
@@ -474,6 +480,10 @@ for (const staleEnabled of ["false", "true"]) test(`retired virtual displays rej
   const missing = await session.run('await app.getAXState({ windowPlacement: "right_display" })');
   assert.equal(missing.isError, true);
   assert.match(missing.content.at(-1).text, /right_display requires windowId/);
+  assert.equal(native.calls.length, 0);
+  const missingBuiltin = await session.run('await app.getAXState({ windowPlacement: "builtin_display" })');
+  assert.equal(missingBuiltin.isError, true);
+  assert.match(missingBuiltin.content.at(-1).text, /builtin_display requires windowId/);
   assert.equal(native.calls.length, 0);
   const restored = await session.run('await app.getAXState({ windowPlacement: "restore", emit: false });');
   assert.equal(restored.isError, false);
