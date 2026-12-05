@@ -4,6 +4,7 @@
 
 | 日期 | 功能域 | 用户价值 | 变更摘要 |
 | --- | --- | --- | --- |
+| 2026-11-29 | macOS 内屏放置 | 专员开发测试窗口可以只移动到当前 MacBook 物理内屏，不激活应用、不切换 Space、不移动系统指针；内屏缺失或歧义时停止，不再用最右外接屏代替。 | `get_app_state` 新增 `window_placement=builtin_display`。每次从实时显示器列表识别唯一、在线、活动、非镜像的 `CGDisplayIsBuiltin=1` 显示器；要求精确运行 PID 和正 `window_id`，sheet 只随已核父窗移动。首次 AX 写入前持久化逐窗恢复记录，失败时按同一窗口回滚，身份或几何未确认时保留 `restore_uncertain` / `identity_unknown`。内置恢复记录绑定 task/connection owner，`restore` / `release` 必须带准确 `window_id`，live 窗口拒绝 release，不提供 App 级批量恢复。 |
 | 2026-11-08 | Windows app 与窗口解析 | 计算器、设置等 UWP app 可以按自己的进程名或标题找到；弹出“是否保存”这类模态对话框时，快照和动作落在对话框上。 | 用 `EnumWindows` 的可见无 owner 顶层窗口代替 `Process.MainWindowHandle`，UWP 框架窗口归到其 CoreWindow 进程；先按 pid、进程名，再按标题匹配；主窗口被禁用时以其拥有的已启用对话框为根；`list_apps` 同步。补 `windows-app-resolution.test.ps1` 并接入 Windows CI。 |
 | 2026-11-08 | Windows 管理员窗口输入 | 目标 app 以管理员身份运行时，动作明确报错并说明原因，不再报成功却什么也没发生。 | 动作前比较目标进程与 runtime 的完整性级别，目标更高则在发送前拒绝；读不到级别时也拒绝输入，`get_app_state` 不变。补 `windows-elevated-target.test.ps1` 并接入 Windows CI。 |
 | 2026-11-08 | macOS 禁用控件 | 点击或对禁用控件执行动作时明确报错，不再报告一个什么都没发生的成功。 | click / perform_secondary_action 在输入前读当前 AXEnabled，为 false 时拒绝；菜单项放行。 |

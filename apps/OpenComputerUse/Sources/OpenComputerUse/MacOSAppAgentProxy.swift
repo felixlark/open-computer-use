@@ -366,12 +366,18 @@ private final class AppAgentSocketListener: @unchecked Sendable {
 
 private final class AppAgentConnection: @unchecked Sendable {
     private let fileDescriptor: Int32
-    private let server = StdioMCPServer()
+    private let service: ComputerUseService
+    private let server: StdioMCPServer
     private let lockedUse: LockedUseConnection
     private var keychainProbe: LockedUseKeychainProbe?
 
     init(fileDescriptor: Int32) {
         self.fileDescriptor = fileDescriptor
+        let service = ComputerUseService(
+            placementConnectionOwner: "connection:\(UUID().uuidString)"
+        )
+        self.service = service
+        server = StdioMCPServer(service: service)
         lockedUse = LockedUseConnection(clientSocket: fileDescriptor)
     }
 
@@ -586,16 +592,14 @@ private final class AppAgentConnection: @unchecked Sendable {
                 return CLIProxyResponse(stdout: (try json ? diagnostics.jsonText() : diagnostics.summary) + "\n", stderr: "", exitCode: EXIT_SUCCESS)
 
             case .listApps:
-                let service = ComputerUseService()
                 return CLIProxyResponse(stdout: (service.listApps().primaryText ?? "") + "\n", stderr: "", exitCode: EXIT_SUCCESS)
 
             case let .snapshot(app, textLimit, treeLimits, observation):
-                let service = ComputerUseService()
                 let text = try service.getAppState(app: app, textLimit: textLimit, treeLimits: treeLimits, observation: observation).textContent
                 return CLIProxyResponse(stdout: text + "\n", stderr: "", exitCode: EXIT_SUCCESS)
 
             case let .call(invocation):
-                let output = try runOpenComputerUseCall(invocation)
+                let output = try runOpenComputerUseCall(invocation, service: service)
                 return CLIProxyResponse(
                     stdout: try output.jsonText() + "\n",
                     stderr: "",

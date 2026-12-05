@@ -99,7 +99,7 @@
   - 显式 `click_method=accessibility` 只执行上述 AX 语义动作；显式 `click_method=app_post` 绕过 AX 候选和后代扫描，直接通过 `CGEvent.postToPid` 向目标进程发送 `mouseMoved` / down / up；显式 `click_method=sky_click` 只在 macOS 接受左键单击/双击，它验证当前 snapshot 的 `CGWindowID` 仍为同一 PID 所有且 on-screen，仅通过 `SLPSPostEventRecordTo` 让目标应用短暂进入 synthetic-active 状态，绝不向真实前台应用发送 defocus record，再按 Chromium-compatible recipe 发送 target move、`(-1,-1)` primer 和真实 down/up。每个鼠标事件同时经动态解析的 `SLEventPostToPid` 与公开 `postToPid` 投递，并带 window-local location、PID/window 和 click-group 字段；renderer settle 后只撤销目标的 synthetic-active 状态。`sky_click` 的 action-result snapshot 刷新也禁止 activate / `AXRaise` 恢复，目标状态瞬时不可读时直接失败。它不改变 `auto`，任一步失败也不 fallback。显式 `click_method=global` 同样绕过 AX，但通过 `.cghidEventTap` 发送系统级指针事件。`global` 还必须设置 `OPEN_COMPUTER_USE_ALLOW_GLOBAL_POINTER_FALLBACKS=1`，否则在移动 visual cursor 或发送输入前拒绝请求。
   - `get_app_state` 解析目标窗口时先看 on-screen 窗口，再退到所有窗口，所以位于其他 Space 的窗口不会触发 activate / raise 恢复；拍到未被遮挡的窗口后会关闭它的 WindowServer occlusion 通知（`WindowOcclusionKeepAlive`），之后被遮挡或切换 Space 时 Chromium / Electron / WebKit 仍保留页面与 `AXWebArea`。keep-alive 保存 SPI 返回的原始开关状态；turn-ended、MCP/app-agent connection 关闭会释放临时窗口的 pin，持续停放窗口保留 pin。显式归还或真正 owner-process 退出时恢复；恢复失败的记录保留到后续重试。因为 snapshot 会维护该状态，macOS `get_app_state` 不声明 `readOnlyHint`。Chromium 系 app 的 web AX tree 是懒加载的，窗口可见时最多重走 3 秒，被遮挡时在 tree 末尾追加说明。`sky_click` 不再要求窗口 on-screen。详见 `docs/references/macos-window-visibility-and-spaces.md`。
   - 窗口截图主路径是 WindowServer 的 `SLSHWCaptureWindowList`（任何 Space、被遮挡均可，15–45 ms），仅完整处于单个显示器内且像素比例正确时使用；出屏、跨屏或硬件截图异常时回退 ScreenCaptureKit 整窗捕获，比例不符则不返回图片。AX 几何在快照、查询与点击重读时过滤非有限值；渲染坐标另有整数转换保护。复现与限制见 [macOS 截图几何](macos-snapshot-geometry.md)。AX root window 通过 `_AXUIElementGetWindow` 直接绑定 `CGWindowID`。输入 recipe 的固定间隔都是环境变量可调的校准旋钮，默认值来自基准测试（见 `docs/references/macos-window-visibility-and-spaces.md`）。
-  - macOS 虚拟屏、persistent-display 及预览已退役；`ensure_agent_display` 与 `agent_display` 即使收到旧启用配置也拒绝创建。已确认 Agent 窗口使用精确 PID/window_id 与 `right_display` 放到最右物理屏，无激活或全局鼠标动作，并读回完整窗口位置；普通 `keep` 保留，`restore`/`release` 仅排空历史归属。参见 [right-display.md](right-display.md)。
+  - macOS 虚拟屏、persistent-display 及预览已退役；`ensure_agent_display` 与 `agent_display` 即使收到旧启用配置也拒绝创建。专员开发测试窗口使用精确运行 PID/window_id 与 `builtin_display` 放到当前唯一 `CGDisplayIsBuiltin=1` 显示器；每次从实时显示器列表校验在线、活动、非镜像和唯一性，首次 AX 写入前持久化逐窗恢复记录，不激活、不切换 Space、不移动指针，失败时按同一窗口回滚或保留 `restore_uncertain` / `identity_unknown`。其他已确认 Agent 窗口可用 `right_display`。普通 `keep` 保留，内屏 `restore`/`release` 必须带准确 `window_id`。参见 [builtin-display.md](builtin-display.md) 与 [right-display.md](right-display.md)。
   - `type_text.key_method` / `press_key.key_method` 是开源版的可选扩展，支持 `auto`（默认）和 macOS-only 的 `sky_key`。`sky_key` 复用 `sky_click` 的 target-only synthetic-active record，再投递 yabai 的 make-key-window record 让目标 app 在进程内把当前 snapshot 窗口设为 key window，之后走现有 `CGEvent.postToPid` 键盘路径；带 `cmd` 的单字符组合键改为在目标 AX 菜单栏找到对应菜单项并 `AXPress`。它不要求窗口 on-screen（可用于其他 Space），但对隐藏 app fail closed；action-result snapshot 与 `sky_click` 一样使用 read-only recovery policy。
   - 对 renderer 合成的 summary `text` 行，`click` 不再默认点击父容器中心；这类元素使用左侧安全锚点。对普通 row/container/text 的后代候选，也会过滤右侧紧凑 hover action（例如 Lark / Electron 会话列表里的“完成”勾），避免把主行点击误操作成 side action；Electron/Lark 这类 app 的 WebArea 合成文本会优先寻找紧邻的行级 `AXPress` 祖先并静默执行，避免用物理鼠标点行。浏览器 WebArea（例如 Chrome/GitHub）不走这条 Electron-scoped 行级祖先点击优化，仍保留通用 link/container 点击路径。命中点如果只反查到覆盖整页的 Electron/WebArea 级 AX 元素，不再继续扫描整个大容器的子孙候选，避免一次行点击被远处的可点击元素截走。
   - `AXUIElementCopyElementAtPosition` 做坐标命中，尽量把 coordinate click 反解成可操作 AX 元素。点击候选的子孙扫描只按下落在点击目标上的元素：coordinate click 要求子孙 frame 包含点击点，element-targeted click 要求子孙 frame 与目标 click frame 重叠；点空白处时最佳候选常是窗口本身，不再因此按下窗口里别处最小的按钮（例如关闭按钮），而是落到 `postToPid` 定向鼠标事件。子孙 frame 必须有效且面积非零。显式点击窗口或 sheet 根索引跳过子孙和就近命中搜索，直接进入已有的窗口 Raise / focus 回退；显式点击关闭按钮仍可执行。可用 `node scripts/tests/macos-hit-test-smoke.mjs <signed-ocu-executable> --descendant-guards` 验证真实窗口行为；桌面有人操作时可附加 `--allow-desktop-activity`，明确跳过前台和指针稳定性断言
@@ -242,10 +242,12 @@ macOS 以元素索引点击或执行次要动作前，会重读 `AXEnabled`；�
 
 ## Exact macOS window lifecycle
 
-`get_app_state` accepts a live PID string plus `window_id` to keep, park or restore
-only that AX/WindowServer window. `release` drops only its placement record and
-identity-bound occlusion pin, without moving or resnapshotting it. Pin cleanup
-checks process launch and AX identity; display idle detection includes unmanaged
-and floating windows. Legacy no-ID selection is unchanged. See
-[exact placement](exact-window-placement.md) for capability checks, lifecycle
-receipts, session boundaries and consumer responsibilities.
+`get_app_state` accepts a live PID string plus `window_id` to keep, place or
+restore only that AX/WindowServer window. The current physical routes are
+`builtin_display` for Agent-owned development-test windows and `right_display`
+for other confirmed Agent windows. Built-in recovery records are durable,
+owner-scoped and per window; release only clears a window that is already gone.
+Legacy `restore` / `release` behavior remains only to drain pre-retirement
+ownership. See [built-in placement](builtin-display.md) and
+[right-screen placement](right-display.md) for capability checks, receipts and
+consumer responsibilities.

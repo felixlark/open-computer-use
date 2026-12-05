@@ -21,7 +21,7 @@ The config file defaults to `~/.config/ocu/config.json`. You can edit it directl
 }
 ```
 
-These settings apply to macOS screenshots and virtual displays. Changes take effect on the next capture or tools/list; reconnect MCP clients to refresh cached schemas. Environment variables are also supported, with precedence: ENV > config file > defaults.
+These settings apply to macOS screenshots. Physical window placement is controlled per call through `get_app_state`; virtual displays are retired. Changes take effect on the next capture or tools/list; reconnect MCP clients to refresh cached schemas. Environment variables are also supported, with precedence: ENV > config file > defaults.
 
 ## Configure from the command line
 
@@ -58,8 +58,8 @@ You can use `open-computer-use` in place of `ocu`.
 | `image.captureTimeout` | `5` | ScreenCaptureKit fallback capture timeout, in seconds. Range `0.01–300`. | `ocu config set image.captureTimeout 10` |
 
 
-## Physical right-screen placement (macOS)
+## Physical-screen placement (macOS)
 
-Virtual displays and preview are retired. Stale enable configuration or environment values cannot create a display. Use exact `get_app_state` with the confirmed Agent PID, `window_id` and `window_placement=right_display`. Ordinary observation remains available. `restore` and `release` only drain legacy records. See [the current placement contract](right-display.md).
+Virtual displays and preview are retired. Stale enable configuration or environment values cannot create a display. Agent-owned development-test windows use exact `get_app_state` with the confirmed running PID, `window_id`, and `window_placement=builtin_display`; OCU selects the unique `CGDisplayIsBuiltin=1` display and persists a per-window recovery record. Other confirmed Agent windows can use `right_display`. Ordinary observation remains available. `restore` and `release` for built-in records require the exact `window_id`. See [built-in placement](builtin-display.md) and [right-screen placement](right-display.md).
 
 Old owners must drain their windows before shutdown; reconnect clients to refresh cached schemas. Historical virtual configuration fields remain readable for recovery compatibility.

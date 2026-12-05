@@ -107,12 +107,12 @@ public enum ToolDefinitions {
                     "include_ax": ["type": "boolean", "default": true, "description": "Include accessibility tree, focus and selection. False skips collection and invalidates previous element indexes; read AX again before element actions."],
                     "include_screenshot": ["type": "boolean", "default": true, "description": "Capture and return a screenshot. False skips capture and encoding; screenshot-coordinate actions require a fresh screenshot."],
                     "app": stringProperty(description: "App name, bundle identifier, or exact running PID string"),
-                    "window_id": positiveIntegerProperty(description: "macOS: exactly this current CGWindowID (1–4294967295) for keep, right_display, restore or release. No focused-window, title, activation or app-launch fallback. release requires an explicit ID and forgets only that recovery entry without moving the window; inspect its receipt."),
+                    "window_id": positiveIntegerProperty(description: "macOS: exactly this current CGWindowID (1–4294967295) for keep, right_display, builtin_display, restore or release. builtin_display requires the exact running PID and an explicit ID; no focused-window, title, activation or app-launch fallback. release requires an explicit ID and clears only a builtin_display record whose exact window is already gone; restore live windows first. Inspect the receipt."),
                     "text_limit": textLimitProperty(description: "Maximum text characters to return. Use \"max\" for full text. Defaults to 500."),
                     "max_tree_nodes": positiveIntegerProperty(description: "Maximum accessibility tree nodes to render. Defaults to 1200."),
                     "max_tree_depth": positiveIntegerProperty(description: "Maximum accessibility tree depth to render. Defaults to 64."),
                     "window_placement": stringProperty(
-                        description: "keep leaves the window in place. right_display moves only an exact window_id to the current rightmost physical display without activating it; use for confirmed Agent-owned windows. restore/release only drain legacy ownership. Virtual displays and agent_display are retired.",
+                        description: "keep leaves the window in place. right_display moves only an exact window_id to the current rightmost physical display without activating it. builtin_display moves only an exact Agent-owned window to the unique CGDisplayIsBuiltin=1 display, records its original frame before AX writes, and fails closed for ambiguous display or window identity. restore/release require an exact window_id for builtin records. Virtual displays and agent_display are retired.",
                         enumValues: WindowPlacement.allCases.filter { $0 != .agentDisplay }.map(\.rawValue)
                     ),
                 ],

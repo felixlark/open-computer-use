@@ -59,7 +59,7 @@ export function virtualDisplayEnabled() {
 
 export function computerUseGuidance(environment = process.env, platform = process.platform) {
   return platform === "darwin"
-    ? COMPUTER_USE_GUIDANCE + "\nAgent windows use exact windowId and windowPlacement: right_display on the rightmost physical screen. Virtual displays are retired."
+    ? COMPUTER_USE_GUIDANCE + "\nDevelopment-test windows use exact running PID, windowId and windowPlacement: builtin_display on the unique CGDisplayIsBuiltin=1 screen. Other Agent windows use right_display. Virtual displays are retired."
     : COMPUTER_USE_GUIDANCE.replace(", windowId?, windowPlacement?", "");
 }
 
@@ -273,10 +273,10 @@ function optionsToSnapshotArgs(options = {}) {
     if (!Number.isInteger(options.windowId) || options.windowId <= 0 || options.windowId > 4294967295) throw new Error("windowId must be a positive UInt32");
     args.window_id = options.windowId;
   }
-  if (["release", "right_display"].includes(options.windowPlacement) && options.windowId === undefined) throw new Error(`${options.windowPlacement} requires windowId`);
+  if (["release", "right_display", "builtin_display"].includes(options.windowPlacement) && options.windowId === undefined) throw new Error(`${options.windowPlacement} requires windowId`);
   if (options.windowPlacement !== undefined) {
     if (options.windowPlacement === "agent_display") {
-      throw new Error("OCU virtual displays are retired; use exact windowPlacement right_display");
+      throw new Error("OCU virtual displays are retired; use exact windowPlacement builtin_display or right_display");
     }
     args.window_placement = options.windowPlacement;
   }

@@ -98,22 +98,22 @@ it. Use `nodeRepl.write(value)` for extra text and
 `await nodeRepl.emitImage(image)` for extra images.
 
 Snapshot options use camelCase and map to the native tool arguments:
-`textLimit`, `maxTreeNodes`, `maxTreeDepth`, and `windowPlacement`. Keyboard
-options accept `keyMethod`. For example, one macOS session can park a window,
-operate on it without taking foreground focus, and restore every window parked
-for that app:
+`textLimit`, `maxTreeNodes`, `maxTreeDepth`, `windowId`, and `windowPlacement`.
+Keyboard options accept `keyMethod`. For example, one macOS session can place an
+Agent-owned development-test window on the physical built-in display without
+taking foreground focus, then restore that exact window:
 
 ```js
-var chrome = await cua.getApp("Google Chrome");
-await chrome.getAXState({ windowPlacement: "agent_display" });
-await chrome.typeText("hello", { keyMethod: "sky_key" });
-await chrome.pressKey("cmd+a", { keyMethod: "sky_key" });
-await chrome.getAXState({ windowPlacement: "restore" });
+var app = await cua.getApp("12345", { initialState: false });
+await app.getAXState({ windowId: 67890, windowPlacement: "builtin_display", includeScreenshot: false });
+await app.getAXState({ windowId: 67890, windowPlacement: "restore", includeScreenshot: false });
 ```
 
-`windowPlacement` and `keyMethod: "sky_key"` are macOS-only native
-capabilities. A parked window is also restored when the MCP/REPL connection
-closes or the host reports the end of the assistant turn.
+`windowPlacement` and `keyMethod: "sky_key"` are macOS-only native capabilities.
+Virtual displays are retired. Development-test windows use the unique built-in
+display; other Agent windows use `right_display`. Built-in restore and release
+require the exact `windowId`, and live windows must be restored rather than
+released. See [built-in physical-screen placement](../../../docs/builtin-display.md).
 
 Top-level bindings persist across calls. Prefer `var` for reusable names, or use
 `js_reset` when the session really needs a fresh lexical scope. Resetting the

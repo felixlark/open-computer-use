@@ -58,8 +58,8 @@ ocu config path
 | `image.captureTimeout` | `5` | ScreenCaptureKit 后备截图的超时，单位秒，范围 `0.01–300`。 | `ocu config set image.captureTimeout 10` |
 
 
-## 最右物理屏放置（macOS）
+## 物理屏放置（macOS）
 
-虚拟屏和预览已退役。旧配置或启用环境变量均不能重新创建虚拟屏。对已确认的 Agent 窗口，用精确 PID、`window_id` 和 `window_placement=right_display` 调用 `get_app_state`。普通观察保留；`restore`、`release` 仅用于清理旧归属记录。详见[当前放置约定](right-display.md)。
+虚拟屏和预览已退役。旧配置或启用环境变量均不能重新创建虚拟屏。专员开发测试窗口用精确运行 PID、`window_id` 和 `window_placement=builtin_display` 调用 `get_app_state`；OCU 按当前唯一 `CGDisplayIsBuiltin=1` 显示器放置，并在首次 AX 写入前保存逐窗恢复记录。其他已确认 Agent 窗口可用 `right_display`。普通观察保留；内屏记录 `restore`、`release` 必须带准确 `window_id`。详见[内屏放置](builtin-display.md)和[最右物理屏放置](right-display.md)。
 
 退出旧持有者前先迁出其中窗口；重连客户端刷新缓存 schema。历史虚拟屏字段仅保留读取及恢复兼容。

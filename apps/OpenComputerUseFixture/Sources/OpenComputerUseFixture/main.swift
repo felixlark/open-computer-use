@@ -93,16 +93,22 @@ final class FixtureAppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDele
     private weak var observedScrollView: NSScrollView?
     private var commandObserver: NSObjectProtocol?
     private let headless: Bool
+    private let noActivation: Bool
+    private let initialFrame: NSRect?
+    private let fixtureTitle: String
 
-    init(headless: Bool) {
+    init(headless: Bool, noActivation: Bool, initialFrame: NSRect?, fixtureTitle: String) {
         self.headless = headless
+        self.noActivation = noActivation
+        self.initialFrame = initialFrame
+        self.fixtureTitle = fixtureTitle
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildWindow()
         startCommandObserver()
         updateExportedState()
-        if !headless {
+        if !headless && !noActivation {
             NSApp.activate(ignoringOtherApps: true)
         }
     }
@@ -123,13 +129,17 @@ final class FixtureAppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDele
     }
 
     private func buildWindow() {
-        window = NSWindow(
-            contentRect: NSRect(x: 160, y: 180, width: 640, height: 620),
+        let requestedFrame = initialFrame ?? NSRect(x: 160, y: 180, width: 640, height: 620)
+        window = FixtureWindow(
+            contentRect: requestedFrame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "OpenComputerUseFixture"
+        if initialFrame != nil {
+            window.setFrame(requestedFrame, display: false)
+        }
+        window.title = fixtureTitle
         window.setAccessibilityIdentifier("fixture-window")
         window.delegate = self
 
@@ -203,6 +213,8 @@ final class FixtureAppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDele
 
         if headless {
             window.orderOut(nil)
+        } else if noActivation {
+            window.orderFrontRegardless()
         } else {
             window.makeKeyAndOrderFront(nil)
         }
@@ -461,6 +473,12 @@ final class FixtureAppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDele
     }
 }
 
+private final class FixtureWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 private func debugKeyName(for event: NSEvent) -> String {
     switch Int(event.keyCode) {
     case kVK_Return:
@@ -491,8 +509,15 @@ enum OpenComputerUseFixtureMain {
     static func main() {
         let application = NSApplication.shared
         let headless = fixtureHeadlessMode()
-        application.setActivationPolicy(headless ? .accessory : .regular)
-        let delegate = FixtureAppDelegate(headless: headless)
+        let noActivation = fixtureNoActivationMode()
+        application.setActivationPolicy(headless || noActivation ? .accessory : .regular)
+        let delegate = FixtureAppDelegate(
+            headless: headless,
+            noActivation: noActivation,
+            initialFrame: fixtureInitialWindowFrame(),
+            fixtureTitle: ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_FIXTURE_TITLE"]
+                ?? "OpenComputerUseFixture"
+        )
         Self.delegate = delegate
         application.delegate = delegate
         application.run()
@@ -501,6 +526,52 @@ enum OpenComputerUseFixtureMain {
 
 private func fixtureHeadlessMode(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
     switch environment["OPEN_COMPUTER_USE_FIXTURE_HEADLESS"]?.lowercased() {
+    case "1", "true", "yes", "on":
+        return true
+    default:
+        return false
+    }
+}
+
+private func fixtureNoActivationMode(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+    fixtureEnabled(environment["OPEN_COMPUTER_USE_FIXTURE_NO_ACTIVATION"])
+}
+
+private func fixtureInitialWindowFrame(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+) -> NSRect? {
+    guard let value = environment["OPEN_COMPUTER_USE_FIXTURE_INITIAL_FRAME"] else { return nil }
+    let parts = value.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+    let builtinScreens = NSScreen.screens.filter {
+        guard let number = $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return false
+        }
+        return CGDisplayIsBuiltin(number.uint32Value) != 0
+    }
+    guard parts.count == 4, builtinScreens.count == 1, let builtin = builtinScreens.first else {
+        fputs("OpenComputerUseFixture requires one identifiable built-in NSScreen for a directed initial frame.\n", stderr)
+        exit(EXIT_FAILURE)
+    }
+    let frame = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+    let builtinBounds = CGDisplayBounds(
+        (builtin.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as! NSNumber).uint32Value
+    )
+    guard [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
+          frame.width > 0, frame.height > 0,
+          builtinBounds.contains(frame) else {
+        fputs("OpenComputerUseFixture refused to draw its initial frame outside the built-in display.\n", stderr)
+        exit(EXIT_FAILURE)
+    }
+    return NSRect(
+        x: frame.minX,
+        y: builtin.frame.maxY - frame.maxY,
+        width: frame.width,
+        height: frame.height
+    )
+}
+
+private func fixtureEnabled(_ rawValue: String?) -> Bool {
+    switch rawValue?.lowercased() {
     case "1", "true", "yes", "on":
         return true
     default:
